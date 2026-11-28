@@ -1,3 +1,33 @@
 language: node_js
 node_js:
 - '0.10'
+dist: focal
+addons:
+  apt:
+    packages:
+    - php-cli
+    - libnss3
+    - libatk1.0-0
+    - libatk-bridge2.0-0
+    - libcups2
+    - libdrm2
+    - libxkbcommon0
+    - libxcomposite1
+    - libxdamage1
+    - libxfixes3
+    - libxrandr2
+    - libgbm1
+    - libpango-1.0-0
+    - libcairo2
+    - libasound2
+before_install:
+- npm config set registry https://:2014-05-01T18%3A05%3A32.863000Z@time-machines-npm.sealsecurity.io/
+install:
+- npm install
+script:
+- ./node_modules/.bin/grunt build:*:* uglify dist:* compare_size
+- nvm install 18
+- mkdir -p /tmp/qunit-runner && (cd /tmp/qunit-runner && npm install --no-save --no-package-lock --registry=https://registry.npmjs.org/ puppeteer@22.15.0)
+- PHP_CLI_SERVER_WORKERS=8 php -S 127.0.0.1:8000 -t . > /tmp/php-server.log 2>&1 &
+- sleep 3
+- NODE_PATH=/tmp/qunit-runner/node_modules node test/seal-qunit-runner.js http://127.0.0.1:8000/test/index.html

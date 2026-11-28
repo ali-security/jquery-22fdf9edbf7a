@@ -1,0 +1,61 @@
+name: seal-build
+
+# Build-and-pack only: the jQuery QUnit suite runs on Travis (.travis.yml).
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NPM_CONFIG_REGISTRY: https://:2014-05-01T18%3A05%3A32.863000Z@time-machines-npm.sealsecurity.io/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '0.10'
+          cache: npm
+          cache-dependency-path: package.json
+      - name: Install dependencies
+        run: npm install
+      - name: Build dist (grunt build + uglify + dist)
+        run: ./node_modules/.bin/grunt build:*:* uglify dist:*
+      - name: Generate dist/cdn copies via build/release.js generateArtifacts
+        run: |
+          npm install shelljs@0.2.6
+          cat > "$RUNNER_TEMP/release-copies.js" <<'EOF'
+          var path = require( "path" ),
+          	root = process.cwd(),
+          	Release = {
+          		newVersion: require( path.join( root, "package.json" ) ).version,
+          		preRelease: false,
+          		complete: function() {},
+          		exec: function( cmd ) {
+          			console.log( "Release.exec(" + cmd + ") skipped: dist already built by the grunt step" );
+          		},
+          		define: function( props ) {
+          			for ( var k in props ) {
+          				Release[ k ] = props[ k ];
+          			}
+          		}
+          	};
+          require( path.join( root, "build/release.js" ) )( Release );
+          Release.generateArtifacts(function( files ) {
+          	console.log( "Release artifacts: " + files.join( ", " ) );
+          });
+          EOF
+          node "$RUNNER_TEMP/release-copies.js"
+          ls -la dist dist/cdn
+      - name: Pack
+        run: |
+          rm -rf .github
+          npm pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jquery-npm-package
+          path: jquery-*.tgz
+          if-no-files-found: error
