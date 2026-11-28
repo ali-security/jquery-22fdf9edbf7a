@@ -2486,7 +2486,8 @@ asyncTest( "Sanitized HTML doesn't get unsanitized (gh-4642)", function() {
 			"<noscript/><img src=url404 onerror=xss(#)>",
 			"<template><style></template><img src=url404 onerror=xss(#)>",
 			"<textarea><textarea/><img src=url404 onerror=xss(#)>",
-			"<noembed><noembed/><img src=url404 onerror=xss(#)>"
+			"<noembed><noembed/><img src=url404 onerror=xss(#)>",
+			"<option><style></option></select><img src=url404 onerror=xss(#)></style>"
 		],
 		methods = {
 			"html": function( html, $target ) {
@@ -2569,6 +2570,174 @@ asyncTest( "Sanitized HTML doesn't get unsanitized (gh-4642)", function() {
 				deepEqual( jQuery.grep( executed, function( payload ) {
 					return payload.indexOf( method + "( " ) === 0;
 				}), [], method + "(): no sanitized htmlString executes its payload" );
+			}
+			start();
+		}, 500 );
+	})();
+});
+
+test( "<option>/<optgroup> HTML isn't parsed inside a <select> wrapper (gh-4647)", function() {
+
+	var i,
+		probe = document.createElement("div");
+
+	function nodeNames( nodes ) {
+		var j,
+			names = [];
+
+		for ( j = 0; j < nodes.length; j++ ) {
+			names.push( nodes[ j ].nodeName.toLowerCase() );
+		}
+		return names.join(",");
+	}
+
+	// Support: IE <=9 only
+	// IE <=9 replaces <option> tags with their contents when inserted outside of
+	// the select element, so the select wrapper is still required there.
+	probe.innerHTML = "<option></option>";
+
+	expect( 9 );
+
+	strictEqual( jQuery.support.option, !!probe.lastChild,
+		"jQuery.support.option tells whether a bare <option> parses outside a <select>" );
+
+	// <option> and <optgroup> markup still lands where it is meant to go
+	equal( jQuery("<select></select>").append("<option>1</option><option>2</option>").children("option").length, 2,
+		"append(): <option> markup still lands in a <select>" );
+	equal( jQuery("<select></select>").append("<optgroup label='g'><option>1</option></optgroup>").find("optgroup > option").length, 1,
+		"append(): <optgroup> markup still lands in a <select>" );
+
+	if ( !probe.lastChild ) {
+		for ( i = 0; i < 6; i++ ) {
+			ok( true, "<option> needs a <select> wrapper in this browser" );
+		}
+		return;
+	}
+
+	// Inside a <select> wrapper the stray </select> would close the wrapper and
+	// change how the rest of the markup is parsed.
+	equal( nodeNames( jQuery("<option>a</option></select><b>b</b>") ), "option,b",
+		"jQuery(): option and its sibling are both created" );
+	equal( nodeNames( jQuery.parseHTML("<optgroup label='g'></optgroup></select><b>b</b>") ), "optgroup,b",
+		"jQuery.parseHTML(): optgroup and its sibling are both created" );
+	equal( nodeNames( jQuery("<div></div>").html("<option>a</option></select><b>b</b>").children() ), "option,b",
+		"html(): option and its sibling are both created" );
+	equal( nodeNames( jQuery("<div></div>").html("<option><style></style></option></select><b>b</b>").children() ), "option,b",
+		"html() via buildFragment: option and its sibling are both created" );
+	equal( nodeNames( jQuery("<div></div>").append("<optgroup label='g'></optgroup></select><b>b</b>").children() ), "optgroup,b",
+		"append(): optgroup and its sibling are both created" );
+	equal( nodeNames( jQuery("<div></div>").prepend("<option>a</option></select><b>b</b>").children() ), "option,b",
+		"prepend(): option and its sibling are both created" );
+});
+
+asyncTest( "Sanitized <option>/<optgroup> HTML doesn't get unsanitized (gh-4647)", function() {
+
+	var container, method, i, html, $target, misparsed, waited,
+		executed = [],
+		controlFired = false,
+		payloads = [],
+		probe = document.createElement("div"),
+
+		// Sanitized markup that only becomes dangerous inside a <select> wrapper:
+		// the stray </select> closes the wrapper and the rest is re-parsed.
+		// "xss(#)" is swapped for a call carrying the payload's index.
+		htmlStrings = [
+			"<option><style></option></select><img src=url404 onerror=xss(#)></style>",
+			"<optgroup><style></optgroup></select><img src=url404 onerror=xss(#)></style>",
+			"<option><xmp></option></select><img src=url404 onerror=xss(#)></xmp>",
+			"<optgroup label='g'><xmp></optgroup></select><img src=url404 onerror=xss(#)></xmp>"
+		],
+		methods = {
+			"html": function( html, $target ) {
+				$target.html( html );
+			},
+			"append": function( html, $target ) {
+				$target.append( html );
+			},
+			"prepend": function( html, $target ) {
+				$target.prepend( html );
+			},
+			"before": function( html, $target ) {
+				jQuery("<span></span>").appendTo( $target ).before( html );
+			},
+			"after": function( html, $target ) {
+				jQuery("<span></span>").appendTo( $target ).after( html );
+			},
+			"replaceWith": function( html, $target ) {
+				jQuery("<span></span>").appendTo( $target ).replaceWith( html );
+			},
+			"jQuery": function( html, $target ) {
+				$target.append( jQuery( html ) );
+			},
+			"jQuery.parseHTML": function( html, $target ) {
+				$target.append( jQuery.parseHTML( html, document ) );
+			}
+		};
+
+	// Support: IE <=9 only
+	// IE <=9 replaces <option> tags with their contents when inserted outside of
+	// the select element, so the select wrapper is still required there.
+	probe.innerHTML = "<option></option>";
+	if ( !probe.lastChild ) {
+		expect( 1 );
+		ok( true, "<option> needs a <select> wrapper in this browser" );
+		start();
+		return;
+	}
+
+	// One structural and one execution check per method, plus the control
+	expect( 17 );
+
+	Globals.register("xss");
+	window.xss = function( index ) {
+		if ( index === -1 ) {
+			controlFired = true;
+		} else {
+			executed.push( payloads[ index ] );
+		}
+	};
+
+	container = jQuery("<div></div>").appendTo("#qunit-fixture");
+
+	for ( method in methods ) {
+		misparsed = [];
+
+		for ( i = 0; i < htmlStrings.length; i++ ) {
+			html = htmlStrings[ i ].replace( "xss(#)", "xss(" + payloads.length + ")" );
+			payloads.push( method + "( " + html + " )" );
+
+			$target = jQuery("<div></div>").appendTo( container );
+			methods[ method ]( html, $target );
+
+			// The sanitized payload must stay inert text inside the <option>/<optgroup>
+			// instead of coming out as an <img> element
+			if ( $target.find("img").length || !$target.find("option, optgroup").length ||
+					$target.text().indexOf( "onerror=xss(" ) < 0 ) {
+				misparsed.push( html );
+			}
+		}
+
+		deepEqual( misparsed, [], method + "(): no sanitized <option>/<optgroup> htmlString breaks out of its element" );
+	}
+
+	// Control: a plainly injected handler does fire in this page, proving
+	// the url404 payloads above are live in this browser
+	jQuery("<div></div>").appendTo( container ).html("<img src=url404 onerror=xss(-1)>");
+
+	// Give the url404 images time to fail and fire any injected onerror handler
+	waited = 0;
+	(function check() {
+		if ( !controlFired && waited < 10000 ) {
+			waited += 100;
+			setTimeout( check, 100 );
+			return;
+		}
+		setTimeout(function() {
+			ok( controlFired, "A plainly injected handler does run (control)" );
+			for ( method in methods ) {
+				deepEqual( jQuery.grep( executed, function( payload ) {
+					return payload.indexOf( method + "( " ) === 0;
+				}), [], method + "(): no sanitized <option>/<optgroup> htmlString executes its payload" );
 			}
 			start();
 		}, 500 );
