@@ -1615,7 +1615,7 @@ function testHtml( valueObj ) {
 		div = jQuery("<div></div>"),
 		fixture = jQuery("#qunit-fixture");
 
-	div.html( valueObj("<div id='parent_1'><div id='child_1'/></div><div id='parent_2'/>") );
+	div.html( valueObj("<div id='parent_1'><div id='child_1'></div></div><div id='parent_2'></div>") );
 	equal( div.children().length, 2, "Found children" );
 	equal( div.children().children().length, 1, "Found grandchild" );
 
@@ -2231,7 +2231,7 @@ test( "Guard against exceptions when clearing safeChildNodes", function() {
 	var div;
 
 	try {
-		div = jQuery("<div/><hr/><code/><b/>");
+		div = jQuery("<div></div><hr/><code></code><b></b>");
 	} catch(e) {}
 
 	ok( div && div.jquery, "Created nodes safely, guarded against exceptions on safeChildNodes[ -1 ]" );
@@ -2348,7 +2348,7 @@ test( "script evaluation (#11795)", function() {
 
 	if ( jQuery.ajax ) {
 		Globals.register("testBar");
-		jQuery("#qunit-fixture").append( "<script src='" + url("data/testbar.php") + "'/>" );
+		jQuery("#qunit-fixture").append( "<script src='" + url("data/testbar.php") + "'></script>" );
 		strictEqual( window["testBar"], "bar", "Global script evaluation" );
 	} else {
 		ok( true, "No jQuery.ajax" );
@@ -2370,7 +2370,7 @@ test( "jQuery._evalUrl (#12838)", function() {
 		equal( ( input.url || input ).slice( -1 ), expectedArgument, message );
 		expectedArgument++;
 	};
-	jQuery("#qunit-fixture").append("<script src='1'/><script src='2'/>");
+	jQuery("#qunit-fixture").append("<script src='1'></script><script src='2'></script>");
 	equal( expectedArgument, 3, "synchronous execution" );
 
 	message = "custom implementation";
@@ -2379,7 +2379,7 @@ test( "jQuery._evalUrl (#12838)", function() {
 	jQuery.ajax = function( options ) {
 		strictEqual( options, {}, "Unexpected call to jQuery.ajax" );
 	};
-	jQuery("#qunit-fixture").append("<script src='3'/><script src='4'/>");
+	jQuery("#qunit-fixture").append("<script src='3'></script><script src='4'></script>");
 
 	jQuery.ajax = ajax;
 	jQuery._evalUrl = evalUrl;
@@ -2422,7 +2422,7 @@ test( "insertAfter, insertBefore, etc do not work when destination is original e
 test( "Index for function argument should be received (#13094)", 2, function() {
 	var i = 0;
 
-	jQuery("<div/><div/>").before(function( index ) {
+	jQuery("<div></div><div></div>").before(function( index ) {
 		equal( index, i++, "Index should be correct" );
 	});
 
@@ -2435,4 +2435,142 @@ test( "Make sure jQuery.fn.remove can work on elements in documentFragment", 1, 
 	jQuery( div ).remove();
 
 	equal( fragment.childNodes.length, 0, "div element was removed from documentFragment" );
+});
+
+test( "Self-closing non-void tags are not expanded (gh-4642)", function() {
+
+	expect( 9 );
+
+	var div = jQuery("<div></div>");
+
+	div.html("<div/><div/>");
+	equal( div.children().length, 1, "html(): Found one child" );
+	equal( div.children().children().length, 1, "html(): Found one grandchild" );
+
+	div = jQuery("<div></div>").append("<div/><div/>");
+	equal( div.children().length, 1, "append(): Found one child" );
+	equal( div.children().children().length, 1, "append(): Found one grandchild" );
+
+	div = jQuery("<div/><div/>");
+	equal( div.length, 1, "jQuery(): Found one top-level element" );
+	equal( div.children().length, 1, "jQuery(): Found one child" );
+
+	equal( jQuery.parseHTML("<div/><div/>").length, 1, "jQuery.parseHTML(): Found one top-level element" );
+
+	equal( jQuery("<div></div>").html("<div></div><div></div>").children().length, 2,
+		"html(): explicitly closed tags still give two children" );
+	equal( jQuery("<div></div>").html("<img/><br/><input/>").children().length, 3,
+		"html(): self-closing void tags are still parsed" );
+});
+
+asyncTest( "Sanitized HTML doesn't get unsanitized (gh-4642)", function() {
+
+	var container, method, i, html, $target, unsafe, waited,
+		executed = [],
+		controlFired = false,
+		payloads = [],
+
+		// Thanks to Masato Kinugawa from Cure53 for providing the following test cases.
+		// "xss(#)" is swapped for a call carrying the payload's index.
+		htmlStrings = [
+			"<img alt=\"<x\" title=\"/><img src=url404 onerror=xss(#)>\">",
+			"<img alt=\"\n<x\" title=\"/>\n<img src=url404 onerror=xss(#)>\">",
+			"<style><style/><img src=url404 onerror=xss(#)>",
+			"<xmp><xmp/><img src=url404 onerror=xss(#)>",
+			"<title><title /><img src=url404 onerror=xss(#)>",
+			"<iframe><iframe/><img src=url404 onerror=xss(#)>",
+			"<noframes><noframes/><img src=url404 onerror=xss(#)>",
+			"<noscript><noscript/><img src=url404 onerror=xss(#)>",
+			"<foo\" alt=\"\" title=\"/><img src=url404 onerror=xss(#)>\">",
+			"<img alt=\"<x\" title=\"\" src=\"/><img src=url404 onerror=xss(#)>\">",
+			"<noscript/><img src=url404 onerror=xss(#)>",
+			"<template><style></template><img src=url404 onerror=xss(#)>",
+			"<textarea><textarea/><img src=url404 onerror=xss(#)>",
+			"<noembed><noembed/><img src=url404 onerror=xss(#)>"
+		],
+		methods = {
+			"html": function( html, $target ) {
+				$target.html( html );
+			},
+			"append": function( html, $target ) {
+				$target.append( html );
+			},
+			"prepend": function( html, $target ) {
+				$target.prepend( html );
+			},
+			"before": function( html, $target ) {
+				jQuery("<span></span>").appendTo( $target ).before( html );
+			},
+			"after": function( html, $target ) {
+				jQuery("<span></span>").appendTo( $target ).after( html );
+			},
+			"replaceWith": function( html, $target ) {
+				jQuery("<span></span>").appendTo( $target ).replaceWith( html );
+			},
+			"jQuery": function( html, $target ) {
+				$target.append( jQuery( html ) );
+			},
+			"jQuery.parseHTML": function( html, $target ) {
+
+				// Use the live document as context; the default inert document
+				// never loads images, so it can't expose the payload
+				$target.append( jQuery.parseHTML( html, document ) );
+			}
+		};
+
+	// One structural and one execution check per method, plus the control
+	expect( 17 );
+
+	Globals.register("xss");
+	window.xss = function( index ) {
+		if ( index === -1 ) {
+			controlFired = true;
+		} else {
+			executed.push( payloads[ index ] );
+		}
+	};
+
+	container = jQuery("<div></div>").appendTo("#qunit-fixture");
+
+	for ( method in methods ) {
+		unsafe = [];
+
+		for ( i = 0; i < htmlStrings.length; i++ ) {
+			html = htmlStrings[ i ].replace( "xss(#)", "xss(" + payloads.length + ")" );
+			payloads.push( method + "( " + html + " )" );
+
+			$target = jQuery("<div></div>").appendTo( container );
+			methods[ method ]( html, $target );
+
+			// A sanitized string must not come out holding an element with an inline handler
+			if ( $target.find("[onerror]").length ) {
+				unsafe.push( html );
+			}
+		}
+
+		deepEqual( unsafe, [], method + "(): no sanitized htmlString yields an element with an event handler" );
+	}
+
+	// Control: a plainly injected handler does fire in this page, proving
+	// the url404 payloads above are live in this browser
+	jQuery("<div></div>").appendTo( container ).html("<img src=url404 onerror=xss(-1)>");
+
+	// Give the url404 images time to fail and fire any injected onerror handler
+	waited = 0;
+	(function check() {
+		if ( !controlFired && waited < 10000 ) {
+			waited += 100;
+			setTimeout( check, 100 );
+			return;
+		}
+		setTimeout(function() {
+			ok( controlFired, "A plainly injected handler does run (control)" );
+			for ( method in methods ) {
+				deepEqual( jQuery.grep( executed, function( payload ) {
+					return payload.indexOf( method + "( " ) === 0;
+				}), [], method + "(): no sanitized htmlString executes its payload" );
+			}
+			start();
+		}, 500 );
+	})();
 });
